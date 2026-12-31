@@ -4,11 +4,6 @@
   inputs = {
     nixpkgs.url = "github:nixos/nixpkgs/nixos-unstable";
     flake-utils.url = "github:numtide/flake-utils";
-    rust-overlay = {
-      url = "github:oxalica/rust-overlay";
-      inputs.nixpkgs.follows = "nixpkgs";
-    };
-    crane.url = "github:ipetkov/crane";
     advisory-db = {
       url = "github:rustsec/advisory-db";
       flake = false;
@@ -18,9 +13,7 @@
   outputs =
     {
       self,
-      rust-overlay,
       nixpkgs,
-      crane,
       flake-utils,
       advisory-db,
       ...
@@ -28,27 +21,17 @@
     let
       lib = nixpkgs.lib;
       recursiveMerge = with lib; foldl recursiveUpdate { };
-      pkgsFor =
-        system:
-        import nixpkgs {
-          inherit system;
-          overlays = [
-            rust-overlay.overlays.default
-            (final: prev: {
-              craneLib = (crane.mkLib prev).overrideToolchain (
-                final.rust-bin.fromRustupToolchainFile ./rust-toolchain.toml
-              );
-            })
-          ];
-        };
     in
     recursiveMerge [
       (flake-utils.lib.eachDefaultSystem (
         system:
         let
-          pkgs = pkgsFor system;
+          pkgs = nixpkgs.legacyPackages.${system};
 
-          craneLib = pkgs.craneLib;
+          llvmCovEnv = {
+            LLVM_COV = "${pkgs.rustc.llvmPackages.llvm}/bin/llvm-cov";
+            LLVM_PROFDATA = "${pkgs.rustc.llvmPackages.llvm}/bin/llvm-profdata";
+          };
 
           src = lib.fileset.toSource {
             root = ./.;
@@ -61,15 +44,31 @@
             ];
           };
 
-          # Common arguments can be set here to avoid repeating them later
-          commonArgs = {
-            inherit src;
-            strictDeps = true;
-          };
-
-          # Build *just* the cargo dependencies, so we can reuse
-          # all of that work (e.g. via cachix) when running in CI
-          cargoArtifacts = craneLib.buildDepsOnly commonArgs;
+          cargoCheck =
+            name: nativeBuildInputs: command:
+            pkgs.stdenv.mkDerivation {
+              name = "systemd-credsubst-${name}";
+              inherit src;
+              strictDeps = true;
+              env = llvmCovEnv;
+              cargoDeps = pkgs.rustPlatform.importCargoLock { lockFile = ./Cargo.lock; };
+              nativeBuildInputs = [
+                pkgs.cargo
+                pkgs.clippy
+                pkgs.rustc
+                pkgs.rustfmt
+                pkgs.rustPlatform.cargoSetupHook
+              ]
+              ++ nativeBuildInputs;
+              buildPhase = ''
+                runHook preBuild
+                export CARGO_HOME=$(mktemp -d)
+                mkdir -p $out
+                ${command}
+                runHook postBuild
+              '';
+              dontInstall = true;
+            };
         in
         {
           packages.systemd-credsubst = pkgs.callPackage ./default.nix { };
@@ -90,60 +89,43 @@
           checks = {
             packages = pkgs.linkFarmFromDrvs "build-all-packages" (lib.attrValues self.packages.${system});
 
-            # Run clippy (and deny all warnings) on the crate source,
-            # again, reusing the dependency artifacts from above.
-            #
-            # Note that this is done as a separate derivation so that
-            # we can block the CI if there are issues here, but not
-            # prevent downstream consumers from building our crate by itself.
-            systemd-credsubst-clippy = craneLib.cargoClippy (
-              commonArgs
-              // {
-                inherit cargoArtifacts;
-                cargoClippyExtraArgs = "--all-targets -- --warn clippy::pedantic --deny warnings";
-              }
-            );
+            systemd-credsubst-clippy = cargoCheck "clippy" [ ] ''
+              cargo clippy --release --locked --all-targets -- --warn clippy::pedantic --deny warnings
+            '';
 
-            systemd-credsubst-doc = craneLib.cargoDoc (
-              commonArgs
-              // {
-                inherit cargoArtifacts;
-              }
-            );
+            systemd-credsubst-doc = cargoCheck "doc" [ ] ''
+              cargo doc --release --locked --no-deps
+            '';
 
-            # Check formatting
-            systemd-credsubst-fmt = craneLib.cargoFmt {
-              inherit src;
-            };
+            systemd-credsubst-fmt = cargoCheck "fmt" [ ] ''
+              cargo fmt -- --check
+            '';
 
-            # Audit dependencies
-            systemd-credsubst-audit = craneLib.cargoAudit {
-              inherit src advisory-db;
-            };
+            systemd-credsubst-audit = cargoCheck "audit" [ pkgs.cargo-audit ] ''
+              cargo audit --no-fetch --db ${advisory-db} --ignore yanked
+            '';
 
-            # Audit licenses
-            systemd-credsubst-deny = craneLib.cargoDeny {
-              inherit src;
-            };
+            systemd-credsubst-deny = cargoCheck "deny" [ pkgs.cargo-deny ] ''
+              cargo --offline deny check bans licenses sources
+            '';
 
-            # Run tests with cargo-nextest and, on Linux, with coverage for Codecov
-            systemd-credsubst-nextest = craneLib.cargoNextest (
-              commonArgs
-              // {
-                inherit cargoArtifacts;
-                partitions = 1;
-                partitionType = "count";
-              }
-              // lib.optionalAttrs pkgs.stdenv.isLinux {
-                withLlvmCov = true;
-                cargoLlvmCovExtraArgs = ''--codecov --output-path "$out/codecov.json"'';
-              }
-            );
+            # On Linux, also collect coverage for Codecov
+            systemd-credsubst-nextest =
+              if pkgs.stdenv.hostPlatform.isLinux then
+                cargoCheck "nextest" [ pkgs.cargo-nextest pkgs.cargo-llvm-cov ] ''
+                  cargo llvm-cov nextest --cargo-profile release --codecov --output-path $out/codecov.json
+                ''
+              else
+                cargoCheck "nextest" [ pkgs.cargo-nextest ] ''
+                  cargo nextest run --cargo-profile release
+                '';
           };
 
-          devShells.default = craneLib.devShell {
-            # Inherit inputs from checks.
-            checks = self.checks.${system};
+          devShells.default = pkgs.mkShell {
+            inputsFrom = lib.attrValues self.checks.${system};
+            env = llvmCovEnv // {
+              RUST_SRC_PATH = pkgs.rustPlatform.rustLibSrc;
+            };
           };
         }
       ))
@@ -154,7 +136,7 @@
       (flake-utils.lib.eachSystem [ "x86_64-linux" "aarch64-linux" ] (
         system:
         let
-          pkgs = pkgsFor system;
+          pkgs = nixpkgs.legacyPackages.${system};
         in
         {
           packages.systemd-credsubst-static = pkgs.pkgsStatic.callPackage ./default.nix { };
@@ -181,7 +163,7 @@
       (flake-utils.lib.eachDefaultSystem (
         system:
         let
-          pkgs = pkgsFor system;
+          pkgs = nixpkgs.legacyPackages.${system};
         in
         {
           formatter = pkgs.nixfmt-tree;

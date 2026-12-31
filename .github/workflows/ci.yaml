@@ -10,18 +10,16 @@ jobs:
   linux:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
       - name: Install Nix
-        uses: DeterminateSystems/nix-installer-action@v22
-        with:
-          diagnostic-endpoint: ""
+        uses: cachix/install-nix-action@v32
       - name: Run Nix checks
         run: nix flake check -L
       - name: Build Codecov report
         run: |
           nix build -L .#checks.x86_64-linux.systemd-credsubst-nextest
       - name: Upload to Codecov
-        uses: codecov/codecov-action@v6
+        uses: codecov/codecov-action@v7
         with:
           fail_ci_if_error: true
           files: ./result/codecov.json
@@ -39,10 +37,8 @@ jobs:
   macos:
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
       - name: Install Nix
-        uses: DeterminateSystems/nix-installer-action@v22
-        with:
-          diagnostic-endpoint: ""
+        uses: cachix/install-nix-action@v32
       - name: Run Nix checks
         run: nix flake check -L
