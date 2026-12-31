@@ -88,7 +88,7 @@ fn list_files(path: &str) -> Result<HashMap<String, String>> {
 
 fn input_reader(input: Option<&PathBuf>) -> Result<Box<dyn Read>> {
     let reader: Box<dyn Read> = match input {
-        None => Box::new(BufReader::new(io::stdin())),
+        None => Box::new(io::stdin().lock()),
         Some(filename) => {
             let f = File::open(filename).context(format!(
                 "Failed to open '{}' for reading",
@@ -208,7 +208,7 @@ fn main() -> Result<ExitCode> {
         .context("$CREDENTIALS_DIRECTORY unset. Consider --copy-if-no-creds if you want to raw copy input to output")
         .map(|dir| {
             fs::metadata(&dir)
-                .context(format!("The $CREDENTIALS_DIRECTORY '{}' is inaccessible. Make sure to call {} directly from ExecStart=/ExecStartPre=", &dir, crate_name!()))
+                .context(format!("The $CREDENTIALS_DIRECTORY '{}' is inaccessible. Make sure to call {} directly from ExecStart=/ExecStartPre=", dir, crate_name!()))
                 .map(|_| dir)
         });
 
