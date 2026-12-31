@@ -60,7 +60,7 @@ testers.nixosTest {
       out = machine.succeed("systemctl cat systemd-credsubst-test.service")
       assert "LoadCredential=21e6346f7782c16114b4369f84525e53152450a1bc730196d52b63953645278f:/run/secrets/a-key" in out
       assert "LoadCredential=73b7f43eb8dc4f75baa5aa1f7e605f3a9438e6278600fee34631541edf14cb80:/run/secrets/a-name" in out
-      assert "LoadCredential=secret-password:/run/secrets/a-password"
+      assert "LoadCredential=secret-password:/run/secrets/a-password" in out
 
       print(out)
   '';
