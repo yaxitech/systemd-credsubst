@@ -12,9 +12,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: Install Nix
-        uses: DeterminateSystems/nix-installer-action@v23
-        with:
-          diagnostic-endpoint: ""
+        uses: cachix/install-nix-action@v32
       - name: Run Nix checks
         run: nix flake check -L
       - name: Build Codecov report
@@ -41,8 +39,6 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: Install Nix
-        uses: DeterminateSystems/nix-installer-action@v23
-        with:
-          diagnostic-endpoint: ""
+        uses: cachix/install-nix-action@v32
       - name: Run Nix checks
         run: nix flake check -L
